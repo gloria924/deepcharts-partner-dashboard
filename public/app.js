@@ -1425,8 +1425,6 @@ function previewImport(fileName, text) {
 // Sezione in inglese: la usa anche la contabilità (Shiny).
 // Pratiche di payout: una riga per richiesta, con la fase, chi deve fare la prossima mossa e il giro del martedì.
 // Le regole di accesso stanno nel database (permesso payout: owner e contabilità).
-const PAYOUT_PREAVVISO = 800;
-const PAYOUT_SOGLIA = 1000;
 const STAGES = {
   requested:    { label: 'Request received',       owner: 'us',        next: 'Send the Deel invite',                         action: ['deel_invited', 'Deel invite sent'] },
   deel_invited: { label: 'Deel invite sent',       owner: 'affiliate', next: 'Sign the contract on Deel',                    action: ['deel_signed', 'Contract signed'] },
@@ -1504,19 +1502,17 @@ async function renderPayout() {
   const aff = open.filter(r => STAGES[r.stage].owner === 'affiliate');
   const batch = open.filter(r => IN_QUEUE(r.stage) && r.batch_date && r.batch_date <= tuesday);
   const stuck = aff.filter(r => r.stage !== 'paused' && daysInStage(r) >= 9);
-  const eligible = people.filter(p => !openIds.has(p.partner_id) && Number(p.pending) >= PAYOUT_SOGLIA);
-  const near = people.filter(p => !openIds.has(p.partner_id) && Number(p.pending) >= PAYOUT_PREAVVISO && Number(p.pending) < PAYOUT_SOGLIA);
 
   const TABS = [
     ['us', `Our move (${us.length})`], ['affiliate', `Affiliate's move (${aff.length})`],
-    ['run', `Run of ${dateEn(tuesday)} (${batch.length})`], ['thresholds', `Thresholds (${eligible.length + near.length})`],
+    ['run', `Run of ${dateEn(tuesday)} (${batch.length})`],
     ['paid', 'Paid'], ['all', 'All'],
   ];
   app.innerHTML = shell(`
     <section class="list-head" lang="en">
       <div>
         <h1>Payouts</h1>
-        <p class="sub">Weekly payment run every Tuesday: anyone ready by Friday is paid the following Tuesday. Unpaid commissions from the CSV of ${esc(dateEn(asOf))}.</p>
+        <p class="sub">Weekly payment run every Tuesday: anyone ready by Friday is paid the following Tuesday. Requests come from the Payouts page of the my.deepcharts.com admin.</p>
       </div>
       <div class="actions">
         <button class="btn" id="export">Export CSV</button>
@@ -1529,7 +1525,7 @@ async function renderPayout() {
       <div class="kpi"><span class="kpi-label">Stuck 9+ days</span><span class="kpi-value ${stuck.length ? 'warn' : ''}">${enNum.format(stuck.length)}</span></div>
       <div class="kpi"><span class="kpi-label">Run of ${esc(dateEn(tuesday))}</span><span class="kpi-value">${enNum.format(batch.length)}</span></div>
       <div class="kpi"><span class="kpi-label">Run amount</span><span class="kpi-value kpi-small">${esc(totalsText(sumByCurrency(batch)))}</span></div>
-      <div class="kpi"><span class="kpi-label">Eligible, no request</span><span class="kpi-value">${enNum.format(eligible.length)}</span></div>
+      <div class="kpi"><span class="kpi-label">Open amount</span><span class="kpi-value kpi-small">${esc(totalsText(sumByCurrency(open.filter(r => r.stage !== 'paused'))))}</span></div>
     </section>
     <section class="filters" lang="en">
       <div class="seg" role="group" aria-label="View">
@@ -1541,7 +1537,7 @@ async function renderPayout() {
     <dialog id="pdialog" class="pdialog" aria-labelledby="pdialog-title" lang="en"></dialog>
   `);
   bindShell();
-  const groups = { us, aff, batch, eligible, near, tuesday };
+  const groups = { us, aff, batch, tuesday };
   drawPayoutBody(groups);
   document.querySelectorAll('[data-ptab]').forEach(b => b.addEventListener('click', () => { v.tab = b.dataset.ptab; renderPayout(); }));
   document.getElementById('pq').addEventListener('input', e => { v.q = e.target.value; drawPayoutBody(groups); });
@@ -1563,34 +1559,6 @@ function drawPayoutBody(groups) {
   const el = document.getElementById('payout-body');
   const q = v.q.trim().toLowerCase();
   const match = p => !q || [p?.name, p?.email].some(x => (x || '').toLowerCase().includes(q));
-
-  if (v.tab === 'thresholds') {
-    const elig = groups.eligible.filter(match).sort((a, b) => Number(b.pending) - Number(a.pending));
-    const near = groups.near.filter(match).sort((a, b) => Number(b.pending) - Number(a.pending));
-    el.innerHTML = `
-      <section class="report-block">
-        <div class="panel-head"><h2>Over ${enNum.format(PAYOUT_SOGLIA)} in unpaid commissions, no open request</h2></div>
-        <p class="muted panel-note">They can request a payout. When the request comes in, log it with the button: the amount starts from the unpaid commissions.</p>
-        <div class="table-wrap"><table class="grid" id="elig-table"></table></div>
-      </section>
-      <section class="report-block">
-        <div class="panel-head"><h2>Close to the threshold (${enNum.format(PAYOUT_PREAVVISO)}–${enNum.format(PAYOUT_SOGLIA - 1)})</h2></div>
-        <p class="muted panel-note">To be given notice: what happens at ${enNum.format(PAYOUT_SOGLIA)} and which details to prepare. No Deel cost until they sign.</p>
-        <div class="table-wrap"><table class="grid" id="near-table"></table></div>
-      </section>`;
-    const cols = [
-      { label: 'Affiliate', cell: personCell },
-      { label: 'Type', cell: typeEnCell },
-      { label: 'Unpaid commissions', num: true, cell: p => moneyEn(p.pending, p.currency) },
-      { label: 'Total commissions', num: true, cell: p => moneyEn(p.commissions, p.currency) },
-      { label: 'Deel', cell: p => esc(DEEL_LABEL[p.deel_status] || p.deel_status) },
-      { label: '', cell: p => `<button class="btn btn-small" data-register="${esc(p.partner_id)}">Log request</button>` },
-    ];
-    simpleTable(document.getElementById('elig-table'), cols, elig, 'Nobody over the threshold without an open request.');
-    simpleTable(document.getElementById('near-table'), cols, near, 'Nobody close to the threshold.');
-    el.querySelectorAll('[data-register]').forEach(b => b.addEventListener('click', () => openNewPayout(b.dataset.register)));
-    return;
-  }
 
   const rows = payoutRowsFor(v.tab, groups).filter(r => match(r.person));
   const note = {
@@ -1647,10 +1615,10 @@ function openNewPayout(partnerId = null) {
       <label>Affiliate
         <select name="partner" required>
           <option value="">Choose…</option>
-          ${options.map(p => `<option value="${esc(p.partner_id)}" ${p.partner_id === partnerId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.email)} · ${moneyEn(p.pending, p.currency)}</option>`).join('')}
+          ${options.map(p => `<option value="${esc(p.partner_id)}" ${p.partner_id === partnerId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.email)}</option>`).join('')}
         </select>
       </label>
-      <p class="muted hint">The list only shows profiles with at least ${enNum.format(PAYOUT_PREAVVISO)} in unpaid commissions in the latest CSV, or with an existing request.</p>
+      <p class="muted hint">Copy the amount and date from the Payouts page of the my.deepcharts.com admin. If the affiliate has several pending requests there, add them up and list them in the note.</p>
       <div class="two-fields">
         <label>Amount requested<input type="number" name="amount" min="1" step="0.01"></label>
         <label>Currency<select name="currency"><option value="USD">USD</option><option value="EUR">EUR</option></select></label>
@@ -1667,7 +1635,6 @@ function openNewPayout(partnerId = null) {
   const sync = () => {
     const p = state.payout.byId.get(form.partner.value);
     if (!p) return (document.getElementById('deel-hint').textContent = '');
-    form.amount.value = p.pending ?? '';
     form.currency.value = p.currency === 'EUR' ? 'EUR' : 'USD';
     document.getElementById('deel-hint').textContent = p.deel_status === 'active'
       ? 'Already active on Deel: the request starts at "Ready for payment run".'
@@ -1726,7 +1693,7 @@ async function openPayoutDetail(id) {
         <dt>Deel</dt><dd>${esc(DEEL_LABEL[p.deel_status] || '–')}</dd>
         <dt>Requested on</dt><dd>${esc(dateEn(r.requested_at))}</dd>
         <dt>Ready since</dt><dd>${esc(dateEn(r.ready_at))}</dd>
-        <dt>Unpaid commissions</dt><dd>${moneyEn(p.pending, p.currency)} <span class="muted">(CSV of ${esc(dateEn(p.as_of))}; total ${moneyEn(p.commissions, p.currency)})</span></dd>
+        <dt>Commissions</dt><dd>${moneyEn(p.commissions, p.currency)} total · ${moneyEn(p.pending, p.currency)} pending, not yet available <span class="muted">(CSV of ${esc(dateEn(p.as_of))})</span></dd>
         ${p.manager_email ? `<dt>Manager</dt><dd>${esc(p.manager_email)}</dd>` : ''}
       </dl>
       <div class="two-fields">
@@ -1789,9 +1756,9 @@ function exportPayout({ us, aff, batch, tuesday }) {
     : v.tab === 'paid' ? payouts.filter(r => r.stage === 'paid') : payouts;
   const name = v.tab === 'run' ? `payout-run-${tuesday}.csv` : `payouts-${v.tab}-${romeToday()}.csv`;
   downloadCsv(name,
-    ['Name', 'Email', 'Type', 'Currency', 'Amount', 'Stage', 'Next step', 'Days in stage', 'Requested on', 'Ready since', 'Payment run', 'Paid on', 'Unpaid commissions (CSV)', 'CSV date', 'Notes'],
+    ['Name', 'Email', 'Type', 'Currency', 'Amount', 'Stage', 'Next step', 'Days in stage', 'Requested on', 'Ready since', 'Payment run', 'Paid on', 'Total commissions (CSV)', 'CSV date', 'Notes'],
     rows.map(r => [r.person?.name, r.person?.email, TYPE_EN[r.person?.type] || '', r.currency, r.amount, STAGES[r.stage].label, STAGES[r.stage].next,
-      daysInStage(r), r.requested_at, r.ready_at?.slice(0, 10) || '', r.batch_date || '', r.paid_at?.slice(0, 10) || '', r.person?.pending ?? '', asOf, r.notes || '']));
+      daysInStage(r), r.requested_at, r.ready_at?.slice(0, 10) || '', r.batch_date || '', r.paid_at?.slice(0, 10) || '', r.person?.commissions ?? '', asOf, r.notes || '']));
 }
 
 boot();
