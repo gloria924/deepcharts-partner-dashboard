@@ -232,6 +232,7 @@ table { border-collapse: collapse; width: 100%; }
 .frame-note { margin: 0; font-size: 0.8rem; color: var(--muted); }
 .yt-embed { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: var(--radius-s); }
 .ig-embed { width: 100%; height: 640px; border: 0; border-radius: var(--radius-s); background: #fff; }
+.tt-embed { display: block; width: 100%; max-width: 340px; height: 760px; margin: 0 auto; border: 0; border-radius: var(--radius-s); background: #fff; }
 .mention { margin: 0; font-size: 0.875rem; font-weight: 500; }
 .mention-present { color: var(--bid); }
 .mention-not_detected, .mention-none, .mention-not_applicable { color: var(--muted); }

@@ -1045,6 +1045,8 @@ const CATEGORY_KEYS = { 1: 'tutorial', 2: 'dedicated', 3: 'live', 4: 'giveaway' 
 const ytId = url => (String(url).match(/(?:v=|\/shorts\/|youtu\.be\/|\/live\/)([\w-]{11})/) || [])[1];
 const igPath = url => (String(url).match(/instagram\.com\/((?:p|reel|reels|tv)\/[\w-]+)/) || [])[1];
 
+const ttId = url => (String(url || '').match(/tiktok\.com\/@[^/]+\/(?:video|photo)\/(\d+)/) || [])[1] || '';
+
 function mediaPreview(x) {
   if (x.platform === 'youtube' && ytId(x.url)) {
     const id = ytId(x.url);
@@ -1058,6 +1060,13 @@ function mediaPreview(x) {
   }
   if (x.platform === 'instagram' && x.format !== 'story' && igPath(x.url)) {
     return `<iframe class="ig-embed" src="https://www.instagram.com/${igPath(x.url)}/embed" title="Anteprima del post Instagram" loading="lazy"></iframe>`;
+  }
+  if (x.platform === 'tiktok' && ttId(x.url)) {
+    // Lettore ufficiale TikTok: video con didascalia e autore
+    return `<div class="frames">
+      <iframe class="tt-embed" src="https://www.tiktok.com/embed/v2/${ttId(x.url)}" title="Video TikTok" allow="encrypted-media; fullscreen" allowfullscreen loading="lazy"></iframe>
+      <p class="frame-note">Se il video non si vede, usa Apri contenuto.</p>
+    </div>`;
   }
   if (x.format === 'story' && x.media_drive_file_id) {
     // Lettore di Drive: mostra immagini e video, serve la cartella condivisa con chiunque abbia il link.
