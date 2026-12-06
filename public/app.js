@@ -155,7 +155,27 @@ function shell(content, { back = false } = {}) {
         <button class="btn btn-ghost" id="logout">${state.profile?.role === 'contabilita' ? 'Log out' : 'Esci'}</button>
       </div>
     </header>
-    <main class="page">${back ? '<a class="back" href="#/">Tutti i partner</a>' : ''}${content}</main>`;
+    <main class="page">${apifyBanner()}${back ? '<a class="back" href="#/">Tutti i partner</a>' : ''}${content}</main>`;
+}
+// Avviso spesa Apify (solo staff): dati da apify_usage_status, scritti da n8n due volte al giorno
+async function loadApifyAlert() {
+  if (state.apifyAt && Date.now() - state.apifyAt < 30 * 60 * 1000) return;
+  state.apifyAt = Date.now();
+  try {
+    const { data } = await sb.from('apify_usage_status').select('*').maybeSingle();
+    state.apify = data || null;
+  } catch { state.apify = null; }
+}
+function apifyBanner() {
+  const a = state.apify;
+  if (!a || !a.over_alert || !isStaffRole(state.profile)) return '';
+  const usd = v => v == null ? '–' : Number(v).toLocaleString('it-IT', { style: 'currency', currency: 'USD' });
+  const vicino = a.limit_usd != null && Number(a.usage_usd) >= Number(a.limit_usd) * 0.9;
+  return `<div class="notice notice-apify${vicino ? ' notice-err' : ''}" role="status">
+    <strong>Spesa Apify del mese: ${usd(a.usage_usd)}</strong> (avviso da ${usd(a.alert_usd)}, limite ${usd(a.limit_usd)}).
+    ${a.days_left} giorni al rinnovo.${vicino ? ' Vicino al limite: alza il limite su Apify o i monitoraggi si fermano.' : ''}
+    <span class="muted">Aggiornato ${new Date(a.checked_at).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</span>
+  </div>`;
 }
 function bindShell() {
   document.getElementById('logout')?.addEventListener('click', () => sb.auth.signOut());
@@ -169,6 +189,7 @@ async function route() {
       app.innerHTML = shell(`<section class="empty"><h1>Account non abilitato</h1><p>Il tuo account esiste ma non ha accesso a questa dashboard. Chiedi a un amministratore di abilitarlo.</p></section>`);
       return bindShell();
     }
+    if (isStaffRole(profile)) await loadApifyAlert();
     const m = location.hash.match(/^#\/p\/([0-9a-f-]{36})$/i);
     if (profile.role === 'partner') return renderDetail(profile.partner_id, { partnerView: true });
     if (profile.role === 'contabilita') return renderPayout();
