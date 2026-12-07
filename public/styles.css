@@ -427,3 +427,9 @@ details p { color: var(--muted); }
 
 .notice-apify { border-color: #F2B84B; margin-bottom: 1rem; }
 .notice-apify .muted { color: var(--muted); margin-left: 0.4rem; font-size: 0.82rem; }
+
+.deel { font-size: 0.82rem; white-space: nowrap; }
+.deel-ok { color: var(--bid); }
+.deel-warn { color: #F2B84B; font-weight: 600; }
+.deel-mid { color: var(--ink); }
+.deel-none { color: var(--muted); }

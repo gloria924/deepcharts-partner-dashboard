@@ -1503,15 +1503,29 @@ function waitBadge(r) {
 const ownerTag = st => st.owner === 'us' ? '<span class="owner owner-noi">Our move</span>'
   : st.owner === 'affiliate' ? '<span class="owner owner-aff">Affiliate\'s move</span>' : '';
 const personCell = p => `<span class="pname">${esc(p?.name || 'Affiliate')}</span><span class="pmeta">${esc(p?.email || '')}</span>`;
+// What Deel says about this request (read-only sync, twice a day)
+function deelInfo(r) {
+  const d = r.deel;
+  if (!d) return { cls: '', text: '–' };
+  if (d.receipt_id && d.amount_matches) return { cls: 'deel-ok', text: `Paid on Deel ${dateEn(d.payment_date)}`, detail: `${d.receipt_label} · ${moneyEn(d.paid_amount, 'USD')}${d.approvers ? ' · approved by ' + d.approvers : ''}` };
+  if (d.receipt_id) return { cls: 'deel-warn', text: `Deel paid ${moneyEn(d.paid_amount, 'USD')} on ${dateEn(d.payment_date)}`, detail: `Different from the request (${moneyEn(r.amount, r.currency)}): check which request it covers. ${d.receipt_label}` };
+  if (d.contract_status === 'in_progress') return { cls: 'deel-ok', text: `Contract signed${d.worker_signed_at ? ' ' + dateEn(d.worker_signed_at) : ''}`, detail: 'No payment on Deel after the request date yet.' };
+  if (d.contract_status) return { cls: 'deel-mid', text: 'Contract sent, not signed', detail: `Deel status: ${d.contract_status.replaceAll('_', ' ')}${d.contract_matched_by_name ? ' (matched by name: the Deel contract has no email yet)' : ''}` };
+  return { cls: 'deel-none', text: 'No Deel contract', detail: 'No affiliate contract on Deel with this email. If they use another email on Deel, add it in this request (Email on Deel).' };
+}
+const deelCell = r => { const i = deelInfo(r); return `<span class="deel ${i.cls}" title="${esc(i.detail || '')}">${esc(i.text)}</span>`; };
 
 async function loadPayout() {
-  const [payouts, people] = await Promise.all([
+  const [payouts, people, deel] = await Promise.all([
     fetchAll(() => sb.from('payouts').select('*').order('created_at')),
     sb.rpc('payout_people'),
+    sb.from('payout_deel_status').select('*'),
   ]);
   if (people.error) throw people.error;
   const byId = new Map(people.data.map(p => [p.partner_id, p]));
-  for (const r of payouts) r.person = byId.get(r.partner_id);
+  const deelBy = new Map((deel.data || []).map(d => [d.payout_id, d]));
+  for (const r of payouts) { r.person = byId.get(r.partner_id); r.deel = deelBy.get(r.id) || null; }
+  state.deelSyncedAt = (deel.data || []).reduce((m, d) => (d.synced_at && d.synced_at > m ? d.synced_at : m), '');
   const asOf = people.data.reduce((m, p) => (p.as_of && p.as_of > m ? p.as_of : m), '');
   state.payout = { payouts, people: people.data, byId, asOf };
 }
@@ -1598,7 +1612,8 @@ function drawPayoutBody(groups) {
     paid: 'Completed payouts.',
     all: 'All requests, including cancelled ones.',
   }[v.tab];
-  el.innerHTML = `<p class="muted panel-note">${esc(note)}</p><div class="table-wrap"><table class="grid rows-link" id="payout-table"></table></div>`;
+  const synced = state.deelSyncedAt ? ` Deel checked ${new Date(state.deelSyncedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}: matching payments and signed contracts update the stage automatically.` : '';
+  el.innerHTML = `<p class="muted panel-note">${esc(note + synced)}</p><div class="table-wrap"><table class="grid rows-link" id="payout-table"></table></div>`;
   const table = document.getElementById('payout-table');
   const columns = [
     { label: 'Affiliate', cell: r => personCell(r.person) },
@@ -1607,6 +1622,7 @@ function drawPayoutBody(groups) {
     { label: 'Stage', cell: r => `<span class="stage stage-${r.stage}">${esc(STAGES[r.stage].label)}</span>${ownerTag(STAGES[r.stage])}` },
     { label: 'Waiting', cell: r => waitBadge(r), cls: 'nowrap' },
     { label: 'Next step', cell: r => esc(STAGES[r.stage].next) },
+    { label: 'On Deel', cell: r => deelCell(r) },
     { label: v.tab === 'paid' ? 'Paid on' : 'Run', cell: r => esc(dateEn(v.tab === 'paid' ? r.paid_at : r.batch_date)), cls: 'nowrap' },
     { label: '', cell: r => {
       const st = STAGES[r.stage];
@@ -1702,11 +1718,15 @@ async function openPayoutDetail(id) {
   const st = STAGES[r.stage];
   dlg.innerHTML = `<div class="pform"><h2 id="pdialog-title">${esc(p.name || 'Affiliate')}</h2><p class="loading">Loading…</p></div>`;
   dlg.showModal();
-  const { data: events, error } = await sb.from('payout_events').select('*').eq('payout_id', id).order('at', { ascending: false });
+  const [{ data: events, error }, prof] = await Promise.all([
+    sb.from('payout_events').select('*').eq('payout_id', id).order('at', { ascending: false }),
+    sb.from('partner_payout_profile').select('deel_email').eq('partner_id', r.partner_id).maybeSingle(),
+  ]);
   if (error) { toast(error.message, 'err'); return dlg.close(); }
+  const deelEmail = prof.data?.deel_email || '';
   const evText = e => e.kind === 'created' ? `Request logged · ${STAGES[e.to_stage]?.label}`
     : e.kind === 'stage' ? `${STAGES[e.from_stage]?.label} → ${STAGES[e.to_stage]?.label}`
-    : e.kind === 'email' ? `Email: ${e.note}` : `Note: ${e.note}`;
+    : e.kind === 'email' ? `Email: ${e.note}` : e.kind === 'deel' ? `Deel: ${e.note}` : `Note: ${e.note}`;
   const when = ts => new Date(ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   dlg.innerHTML = `
     <form class="pform" id="detail-form">
@@ -1720,7 +1740,7 @@ async function openPayoutDetail(id) {
       <dl class="notes">
         <dt>Stage</dt><dd><span class="stage stage-${r.stage}">${esc(st.label)}</span> ${ownerTag(st)} ${waitBadge(r)}</dd>
         <dt>Next step</dt><dd>${esc(st.next || '–')}</dd>
-        <dt>Deel</dt><dd>${esc(DEEL_LABEL[p.deel_status] || '–')}</dd>
+        <dt>Deel</dt><dd>${(() => { const i = deelInfo(r); return `<span class="deel ${i.cls}">${esc(i.text)}</span>${i.detail ? `<br><span class="muted">${esc(i.detail)}</span>` : ''}`; })()}</dd>
         <dt>Requested on</dt><dd>${esc(dateEn(r.requested_at))}</dd>
         <dt>Ready since</dt><dd>${esc(dateEn(r.ready_at))}</dd>
         <dt>Commissions</dt><dd>${moneyEn(p.commissions, p.currency)} total · ${moneyEn(p.pending, p.currency)} pending, not yet available <span class="muted">(CSV of ${esc(dateEn(p.as_of))})</span></dd>
@@ -1734,6 +1754,7 @@ async function openPayoutDetail(id) {
       <label>Stage
         <select name="stage">${STAGE_ORDER.map(s => `<option value="${s}" ${s === r.stage ? 'selected' : ''}>${esc(STAGES[s].label)}</option>`).join('')}</select>
       </label>
+      <label>Email on Deel <span class="muted">(only if different from ${esc(p.email || 'the affiliate email')})</span><input type="email" name="deel_email" value="${esc(deelEmail)}" placeholder="Used to match the Deel contract and payments"></label>
       <label>Note<textarea name="notes" rows="2" placeholder="E.g. reminded on WhatsApp, wants to be paid in EUR…">${esc(r.notes || '')}</textarea></label>
       <div class="actions">
         ${OPEN(r.stage) && r.stage !== 'paused' ? '<button type="button" class="btn btn-ghost" id="pause">Put on hold</button>' : ''}
@@ -1761,6 +1782,11 @@ async function openPayoutDetail(id) {
     if (form.stage.value !== r.stage) patch.stage = form.stage.value;
     const { error: err } = await sb.from('payouts').update(patch).eq('id', id);
     if (err) return toast('Not saved: ' + err.message, 'err');
+    const newDeel = form.deel_email.value.trim().toLowerCase();
+    if (newDeel !== deelEmail.toLowerCase()) {
+      const { error: e2 } = await sb.from('partner_payout_profile').upsert({ partner_id: r.partner_id, deel_email: newDeel || null }, { onConflict: 'partner_id' });
+      if (e2) return toast('Deel email not saved: ' + e2.message, 'err');
+    }
     toast('Saved');
     dlg.close();
     state.payout = null;
