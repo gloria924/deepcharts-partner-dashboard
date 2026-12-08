@@ -221,11 +221,14 @@ const statusText = s => ({ done: 'completato', auto: 'rilevato in automatico', t
 
 // ---------------------------------------------------------------- lista partner
 async function loadList() {
-  const [rows, steps, bios] = await Promise.all([
+  const [rows, steps, bios, comp] = await Promise.all([
     fetchAll(() => sb.from('partner_overview').select('*').order('id')),
     fetchAll(() => sb.from('partner_onboarding_status').select('partner_id, position, label, status').order('partner_id').order('position')),
     fetchAll(() => sb.from('partner_bio_latest').select('partner_id, channel_id, status').order('channel_id')),
+    sb.from('partner_competitor_summary').select('*').then(r => r.data || []),
   ]);
+  const compBy = new Map(comp.map(c => [c.partner_id, c]));
+  for (const r of rows) r.competitors = compBy.get(r.id) || null;
   // Link in bio: per partner, se almeno un canale controllato ha il link DeepCharts
   const bio = new Map();
   for (const b of bios) {
@@ -257,6 +260,7 @@ function filteredRows() {
       (f.onboarding === 'open' && r.onboarding_done < r.onboarding_total) ||
       (f.onboarding === 'review' && r.pending_review > 0) ||
       (f.onboarding === 'nobio' && r.bio?.checked && !r.bio.link) ||
+      (f.onboarding === 'competitor' && r.competitors) ||
       f.onboarding === 'excluded'));
   const key = f.sort, dir = f.dir === 'asc' ? 1 : -1;
   out.sort((a, b) => {
@@ -297,6 +301,7 @@ async function renderList() {
         <option value="complete" ${f.onboarding === 'complete' ? 'selected' : ''}>Onboarding completo</option>
         <option value="review" ${f.onboarding === 'review' ? 'selected' : ''}>Con pubblicazioni da verificare</option>
         <option value="nobio" ${f.onboarding === 'nobio' ? 'selected' : ''}>Senza link DeepCharts in bio</option>
+        <option value="competitor" ${f.onboarding === 'competitor' ? 'selected' : ''}>Mostrano altre piattaforme</option>
         <option value="excluded" ${f.onboarding === 'excluded' ? 'selected' : ''}>Esclusi dalla tracciabilità (${state.list.excludedRows.length})</option>
       </select>
     </section>
@@ -352,7 +357,7 @@ function drawListTable() {
   const body = rows.length ? rows.map(r => {
     const delta = r.prev_income != null && r.income != null ? Number(r.income) - Number(r.prev_income) : null;
     return `<tr data-id="${esc(r.id)}" tabindex="0">
-      <td><a class="pname" href="#/p/${esc(r.id)}">${esc(r.name)}</a><span class="pmeta">${esc(r.affiliate_code || r.email)}</span></td>
+      <td><a class="pname" href="#/p/${esc(r.id)}">${esc(r.name)}</a><span class="pmeta">${esc(r.affiliate_code || r.email)}</span>${r.competitors ? `<span class="comp-badge" title="${esc(r.competitors.items + ' contenuti con ' + r.competitors.platforms)}">${esc(r.competitors.platforms)}</span>` : ''}</td>
       <td><span class="tag tag-${esc(r.type)}">${esc(TYPE_LABEL[r.type] || r.type)}</span></td>
       <td class="num">${money(r.income, r.currency)}${delta ? `<span class="delta ${delta > 0 ? 'up' : 'down'}">${delta > 0 ? '+' : ''}${money(delta, r.currency)}</span>` : ''}</td>
       <td class="num">${r.orders == null ? '–' : nf.format(r.orders)}</td>
@@ -383,7 +388,7 @@ async function renderDetail(id, { partnerView = false } = {}) {
   bindShell();
   const isStaff = state.profile.role === 'admin' || state.profile.role === 'staff';
 
-  const [p, internal, metrics, steps, goals, targets, settings, pubs, channels, bios] = await Promise.all([
+  const [p, internal, metrics, steps, goals, targets, settings, pubs, channels, bios, compFlags] = await Promise.all([
     sb.from('partners').select('*').eq('id', id).maybeSingle(),
     isStaff ? sb.from('partner_internal').select('*').eq('partner_id', id).maybeSingle() : Promise.resolve({ data: null }),
     sb.from('commercial_metrics').select('*').eq('partner_id', id).order('as_of'),
@@ -394,6 +399,7 @@ async function renderDetail(id, { partnerView = false } = {}) {
     fetchAll(() => sb.from('publications').select('*').eq('partner_id', id).order('published_at', { ascending: false })),
     sb.from('social_channels').select('*').eq('partner_id', id).order('platform'),
     sb.from('partner_bio_latest').select('*').eq('partner_id', id),
+    isStaff ? sb.from('publication_competitor_flags').select('*').eq('partner_id', id).order('published_at', { ascending: false }) : Promise.resolve({ data: [] }),
   ].map(async q => { const r = await q; if (r && r.error) throw r.error; return Array.isArray(r) ? r : r.data; }));
 
   if (!p) {
@@ -519,6 +525,7 @@ async function renderDetail(id, { partnerView = false } = {}) {
       </section>
     </div>
 
+    ${isStaff && compFlags?.length ? competitorPanel(p, compFlags) : ''}
     <section class="panel" aria-labelledby="pub-title">
       <div class="panel-head">
         <h2 id="pub-title">Pubblicazioni</h2>
@@ -1126,6 +1133,69 @@ function highlightMention(text) {
   return esc(text || '').replace(/\b(deep\s*(?:charts?|dom|gamma))\b/gi, '<mark>$1</mark>');
 }
 
+// ---------------------------------------------------------------- altre piattaforme (concorrenti)
+function competitorPanel(p, flags) {
+  const byPub = new Map();
+  for (const f of flags) {
+    const e = byPub.get(f.publication_id) || { ...f, names: [], manual: false, notes: [] };
+    e.names.push(f.platform);
+    if (f.source === 'manuale') e.manual = true;
+    if (f.note) e.notes.push(f.note);
+    byPub.set(f.publication_id, e);
+  }
+  const items = [...byPub.values()];
+  const platforms = [...new Set(flags.map(f => f.platform))].sort();
+  return `<section class="panel panel-comp" aria-labelledby="comp-title">
+    <h2 id="comp-title">Altre piattaforme mostrate</h2>
+    ${p.type === 'Partner' ? '<p class="comp-warn">Partner con esclusiva DeepCharts: questi contenuti vanno discussi con lui.</p>' : ''}
+    <p class="muted panel-note">${items.length} contenuti con ${esc(platforms.join(', '))}. "Nel testo" è trovato in automatico nel titolo o nella didascalia; "Segnalato" è stato indicato in Verifica guardando il contenuto.</p>
+    <div class="table-wrap"><table class="grid">
+      <thead><tr><th scope="col">Data</th><th scope="col">Piattaforma</th><th scope="col">Contenuto</th><th scope="col">Come</th></tr></thead>
+      <tbody>${items.slice(0, 50).map(x => `<tr>
+        <td class="nowrap">${esc(date(x.published_at))}</td>
+        <td><strong>${esc(x.names.join(', '))}</strong>${x.notes.length ? `<br><span class="muted">${esc(x.notes.join(' · '))}</span>` : ''}</td>
+        <td><a href="${safeUrl(x.url)}" target="_blank" rel="noopener">${esc((x.title || 'Apri').slice(0, 90))}</a><br><span class="muted">${esc(PLATFORM_LABEL[x.social] || x.social)}, ${esc((FORMAT_LABEL[x.format] || '').toLowerCase())}</span></td>
+        <td>${x.manual ? '<span class="comp-src comp-manual">Segnalato</span>' : '<span class="comp-src">Nel testo</span>'}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>
+  </section>`;
+}
+
+async function loadCompetitorData(pubIds) {
+  if (!state.compPlatforms) {
+    const { data } = await sb.from('competitor_platforms').select('*').eq('active', true).order('position');
+    state.compPlatforms = data || [];
+  }
+  const flags = new Map();
+  for (let i = 0; i < pubIds.length; i += 150) {
+    const { data } = await sb.from('publication_competitor_flags').select('publication_id, platform_id, source').in('publication_id', pubIds.slice(i, i + 150));
+    for (const f of data || []) {
+      if (!flags.has(f.publication_id)) flags.set(f.publication_id, new Map());
+      flags.get(f.publication_id).set(f.platform_id, f.source);
+    }
+  }
+  return flags;
+}
+
+async function toggleCompetitor(pubId, platformId) {
+  const r = state.review;
+  const cur = r.comp.get(pubId) || new Map();
+  if (cur.get(platformId) === 'manuale') {
+    const { error } = await sb.from('publication_competitors').delete().eq('publication_id', pubId).eq('platform_id', platformId);
+    if (error) return toast('Non salvato: ' + error.message, 'err');
+    cur.delete(platformId);
+    toast('Segnalazione tolta');
+  } else {
+    const { error } = await sb.from('publication_competitors').insert({ publication_id: pubId, platform_id: platformId });
+    if (error) return toast('Non salvato: ' + error.message, 'err');
+    cur.set(platformId, 'manuale');
+    toast('Segnalato: ' + (state.compPlatforms.find(c => c.id === platformId)?.name || ''));
+  }
+  r.comp.set(pubId, cur);
+  state.list = null;
+  drawReview();
+}
+
 async function renderReview() {
   if (!state.review) {
     app.innerHTML = shell('<p class="loading">Caricamento pubblicazioni da verificare…</p>');
@@ -1134,6 +1204,7 @@ async function renderReview() {
       .select('id, partner_id, platform, format, category, published_at, title, url, mention, evidence, media_drive_file_id, partners(name, affiliate_code, type, excluded)')
       .eq('review_status', 'pending').order('published_at', { ascending: false }).order('id'));
     state.review = { all: rows.filter(x => !x.partners?.excluded), platform: 'all', index: 0, category: null, history: [], done: 0, busy: false };
+    state.review.comp = await loadCompetitorData(state.review.all.map(x => x.id)).catch(() => new Map());
   }
   drawReview();
 }
@@ -1183,6 +1254,12 @@ function drawReview() {
             `<button type="button" data-cat="${v}" aria-pressed="${r.category === v}"><kbd>${k}</kbd>${CATEGORY_LABEL[v]}</button>`).join('')}
         </fieldset>
 
+        <fieldset class="cats comp-pick">
+          <legend>Altre piattaforme <span class="muted">(clicca quelle che si vedono o si sentono; quelle tratteggiate sono già nominate nel testo)</span></legend>
+          ${(state.compPlatforms || []).map(c => { const src = r.comp?.get(x.id)?.get(c.id);
+            return `<button type="button" data-comp="${c.id}" aria-pressed="${src === 'manuale'}" class="${src === 'testo' ? 'comp-auto' : ''}">${esc(c.name)}</button>`; }).join('')}
+        </fieldset>
+
         <div class="decide">
           <button class="btn btn-confirm" id="act-confirm"><kbd>C</kbd>Conferma</button>
           <button class="btn btn-ontopic" id="act-ontopic"><kbd>T</kbd>In tema</button>
@@ -1206,6 +1283,7 @@ function drawReview() {
       textContent: "Anteprima non disponibile: serve essere collegati a Google con l'account che ha accesso alla cartella delle storie. Usa Apri contenuto." }));
   }));
   document.querySelectorAll('[data-cat]').forEach(b => b.addEventListener('click', () => setCategory(b.dataset.cat)));
+  document.querySelectorAll('[data-comp]').forEach(b => b.addEventListener('click', () => toggleCompetitor(x.id, Number(b.dataset.comp))));
   document.getElementById('act-confirm').addEventListener('click', () => decide('confirmed'));
   document.getElementById('act-reject').addEventListener('click', () => decide('not_relevant'));
   document.getElementById('act-ontopic').addEventListener('click', () => decide('on_topic'));

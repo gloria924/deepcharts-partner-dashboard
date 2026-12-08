@@ -444,3 +444,11 @@ td .contacts { display: flex; }
 .shiny { display: block; font-size: 0.75rem; color: var(--muted); margin-top: 0.15rem; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 dd .shiny { display: inline; white-space: normal; max-width: none; }
 .shiny-conflict { color: #F2B84B; font-weight: 600; }
+
+.comp-badge { display: block; font-size: 0.72rem; color: #F2B84B; margin-top: 0.15rem; }
+.panel-comp { border-color: rgba(242,184,75,0.45); }
+.comp-warn { color: #F2B84B; font-weight: 600; margin: 0 0 0.5rem; }
+.comp-src { font-size: 0.75rem; color: var(--muted); }
+.comp-manual { color: #F2B84B; font-weight: 600; }
+.comp-pick button.comp-auto { border-style: dashed; border-color: #F2B84B; }
+.comp-pick button[aria-pressed="true"] { background: rgba(242,184,75,0.18); border-color: #F2B84B; color: var(--ink); }
