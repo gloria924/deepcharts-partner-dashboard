@@ -1525,18 +1525,37 @@ function deelInfo(r) {
   if (d.contract_status) return { cls: 'deel-mid', text: 'Contract sent, not signed', detail: `Deel status: ${d.contract_status.replaceAll('_', ' ')}${d.contract_matched_by_name ? ' (matched by name: the Deel contract has no email yet)' : ''}` };
   return { cls: 'deel-none', text: 'No Deel contract', detail: 'No affiliate contract on Deel with this email. If they use another email on Deel, add it in this request (Email on Deel).' };
 }
-const deelCell = r => { const i = deelInfo(r); return `<span class="deel ${i.cls}" title="${esc(i.detail || '')}">${esc(i.text)}</span>`; };
+// Stato scritto da Shiny nel suo foglio (copiato ogni due ore); segnala quando non torna con la pratica
+function shinyInfo(r) {
+  const sh = r.shiny;
+  if (!sh || !sh.status) return null;
+  const saysPaid = /^\s*paid\b/i.test(sh.status);
+  const conflict = OPEN(r.stage) && r.stage !== 'paused' && saysPaid && !(r.deel?.receipt_id && r.deel?.amount_matches);
+  return { text: sh.status, conflict, detail: [sh.contract_note, sh.deel_verified ? 'Deel verified: ' + sh.deel_verified : ''].filter(Boolean).join(' · ') };
+}
+const deelCell = r => {
+  const i = deelInfo(r);
+  const sh = shinyInfo(r);
+  return `<span class="deel ${i.cls}" title="${esc(i.detail || '')}">${esc(i.text)}</span>`
+    + (sh ? `<span class="shiny ${sh.conflict ? 'shiny-conflict' : ''}" title="${esc(sh.conflict ? 'Shiny marks this as paid, but no matching payment was found on Deel. ' + sh.detail : sh.detail)}">Shiny: ${esc(sh.text)}</span>` : '');
+};
 
 async function loadPayout() {
-  const [payouts, people, deel] = await Promise.all([
+  const [payouts, people, deel, shiny] = await Promise.all([
     fetchAll(() => sb.from('payouts').select('*').order('created_at')),
     sb.rpc('payout_people'),
     sb.from('payout_deel_status').select('*'),
+    sb.from('shiny_tracker').select('*'),
   ]);
+  const shinyBy = new Map((shiny.data || []).map(x => [x.email, x]));
   if (people.error) throw people.error;
   const byId = new Map(people.data.map(p => [p.partner_id, p]));
   const deelBy = new Map((deel.data || []).map(d => [d.payout_id, d]));
-  for (const r of payouts) { r.person = byId.get(r.partner_id); r.deel = deelBy.get(r.id) || null; }
+  for (const r of payouts) {
+    r.person = byId.get(r.partner_id);
+    r.deel = deelBy.get(r.id) || null;
+    r.shiny = shinyBy.get(String(r.person?.email || '').toLowerCase()) || null;
+  }
   state.deelSyncedAt = (deel.data || []).reduce((m, d) => (d.synced_at && d.synced_at > m ? d.synced_at : m), '');
   const asOf = people.data.reduce((m, p) => (p.as_of && p.as_of > m ? p.as_of : m), '');
   let contacts = null;
@@ -1763,6 +1782,7 @@ async function openPayoutDetail(id) {
       <dl class="notes">
         <dt>Stage</dt><dd><span class="stage stage-${r.stage}">${esc(st.label)}</span> ${ownerTag(st)} ${waitBadge(r)}</dd>
         <dt>Next step</dt><dd>${esc(st.next || '–')}</dd>
+        ${(() => { const sh = shinyInfo(r); return sh ? `<dt>Shiny's tracker</dt><dd><span class="shiny ${sh.conflict ? 'shiny-conflict' : ''}">${esc(sh.text)}</span>${sh.detail ? `<br><span class="muted">${esc(sh.detail)}</span>` : ''}${sh.conflict ? '<br><span class="muted">Marked as paid by Shiny, but no matching payment on Deel: check the amount or the request it covers.</span>' : ''}</dd>` : ''; })()}
         <dt>Deel</dt><dd>${(() => { const i = deelInfo(r); return `<span class="deel ${i.cls}">${esc(i.text)}</span>${i.detail ? `<br><span class="muted">${esc(i.detail)}</span>` : ''}`; })()}</dd>
         <dt>Requested on</dt><dd>${esc(dateEn(r.requested_at))}</dd>
         <dt>Ready since</dt><dd>${esc(dateEn(r.ready_at))}</dd>

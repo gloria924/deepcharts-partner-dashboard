@@ -440,3 +440,7 @@ details p { color: var(--muted); }
 .contact-wa { border-color: rgba(56,206,117,0.5); }
 .contact-tg { border-color: rgba(103,69,253,0.5); }
 td .contacts { display: flex; }
+
+.shiny { display: block; font-size: 0.75rem; color: var(--muted); margin-top: 0.15rem; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+dd .shiny { display: inline; white-space: normal; max-width: none; }
+.shiny-conflict { color: #F2B84B; font-weight: 600; }
