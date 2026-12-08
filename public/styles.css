@@ -433,3 +433,10 @@ details p { color: var(--muted); }
 .deel-warn { color: #F2B84B; font-weight: 600; }
 .deel-mid { color: var(--ink); }
 .deel-none { color: var(--muted); }
+
+.contacts { display: inline-flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.25rem; }
+.contact { font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--ink); text-decoration: none; }
+.contact:hover, .contact:focus-visible { border-color: var(--violet); color: var(--violet-text); }
+.contact-wa { border-color: rgba(56,206,117,0.5); }
+.contact-tg { border-color: rgba(103,69,253,0.5); }
+td .contacts { display: flex; }

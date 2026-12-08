@@ -437,6 +437,7 @@ async function renderDetail(id, { partnerView = false } = {}) {
           <span class="tag tag-${esc(p.type)}">${esc(TYPE_LABEL[p.type])}</span>
           ${p.affiliate_code ? `<span>Codice <strong>${esc(p.affiliate_code)}</strong></span>` : ''}
           <span>${esc(p.email)}</span>
+          ${isStaff ? contactLinks(p.email, internal?.phone, p.telegram) : ''}
           ${p.account_status ? `<span>Account ${esc(p.account_status === 'Enabled' ? 'attivo' : p.account_status === 'Disabled' ? 'disattivato' : p.account_status)}</span>` : ''}
           ${p.activation_date ? `<span>Attivo dal ${esc(date(p.activation_date))}</span>` : ''}
           ${p.manager_email ? `<span>Manager ${esc(p.manager_email)}</span>` : ''}
@@ -1502,6 +1503,17 @@ function waitBadge(r) {
 }
 const ownerTag = st => st.owner === 'us' ? '<span class="owner owner-noi">Our move</span>'
   : st.owner === 'affiliate' ? '<span class="owner owner-aff">Affiliate\'s move</span>' : '';
+// Pulsanti di contatto: email sempre, WhatsApp se c'è il telefono, Telegram se c'è un link t.me
+function contactLinks(email, phone, telegram) {
+  const out = [];
+  if (email) out.push(`<a class="contact contact-mail" href="mailto:${esc(email)}" title="Email ${esc(email)}" onclick="event.stopPropagation()">Email</a>`);
+  const digits = String(phone || '').replace(/[^0-9]/g, '');
+  if (digits.length >= 8) out.push(`<a class="contact contact-wa" href="https://wa.me/${digits}" target="_blank" rel="noopener" title="WhatsApp ${esc(phone)}" onclick="event.stopPropagation()">WhatsApp</a>`);
+  const tg = (String(telegram || '').match(/(?:https?:\/\/)?t(?:elegram)?\.me\/[A-Za-z0-9_+\/-]+/) || [])[0];
+  const tgHandle = !tg && /^@?[A-Za-z][A-Za-z0-9_]{4,}$/.test(String(telegram || '').trim()) ? String(telegram).trim().replace(/^@/, '') : '';
+  if (tg || tgHandle) out.push(`<a class="contact contact-tg" href="${esc(tg ? (tg.startsWith('http') ? tg : 'https://' + tg) : 'https://t.me/' + tgHandle)}" target="_blank" rel="noopener" title="Telegram" onclick="event.stopPropagation()">Telegram</a>`);
+  return out.length ? `<span class="contacts">${out.join('')}</span>` : '';
+}
 const personCell = p => `<span class="pname">${esc(p?.name || 'Affiliate')}</span><span class="pmeta">${esc(p?.email || '')}</span>`;
 // What Deel says about this request (read-only sync, twice a day)
 function deelInfo(r) {
@@ -1527,7 +1539,17 @@ async function loadPayout() {
   for (const r of payouts) { r.person = byId.get(r.partner_id); r.deel = deelBy.get(r.id) || null; }
   state.deelSyncedAt = (deel.data || []).reduce((m, d) => (d.synced_at && d.synced_at > m ? d.synced_at : m), '');
   const asOf = people.data.reduce((m, p) => (p.as_of && p.as_of > m ? p.as_of : m), '');
-  state.payout = { payouts, people: people.data, byId, asOf };
+  let contacts = null;
+  if (isStaffRole(state.profile)) {
+    const [ints, tgs] = await Promise.all([
+      sb.from('partner_internal').select('partner_id, phone'),
+      sb.from('partners').select('id, telegram').not('telegram', 'is', null),
+    ]);
+    contacts = new Map();
+    for (const i of ints.data || []) if (i.phone) contacts.set(i.partner_id, { phone: i.phone });
+    for (const t of tgs.data || []) if (t.telegram) contacts.set(t.id, { ...(contacts.get(t.id) || {}), telegram: t.telegram });
+  }
+  state.payout = { payouts, people: people.data, byId, asOf, contacts };
 }
 
 async function renderPayout() {
@@ -1616,7 +1638,7 @@ function drawPayoutBody(groups) {
   el.innerHTML = `<p class="muted panel-note">${esc(note + synced)}</p><div class="table-wrap"><table class="grid rows-link" id="payout-table"></table></div>`;
   const table = document.getElementById('payout-table');
   const columns = [
-    { label: 'Affiliate', cell: r => personCell(r.person) },
+    { label: 'Affiliate', cell: r => personCell(r.person) + (state.payout.contacts ? contactLinks(r.person?.email, state.payout.contacts.get(r.partner_id)?.phone, state.payout.contacts.get(r.partner_id)?.telegram) : '') },
     { label: 'Type', cell: r => r.person ? typeEnCell(r.person) : '' },
     { label: 'Amount', num: true, cell: r => r.amount ? moneyEn(r.amount, r.currency) : '<span class="muted">To be set</span>' },
     { label: 'Stage', cell: r => `<span class="stage stage-${r.stage}">${esc(STAGES[r.stage].label)}</span>${ownerTag(STAGES[r.stage])}` },
@@ -1734,6 +1756,7 @@ async function openPayoutDetail(id) {
         <div>
           <h2 id="pdialog-title">${esc(p.name || 'Affiliate')}</h2>
           <p class="muted">${esc(p.email || '')} · ${esc(TYPE_EN[p.type] || p.type || '')}</p>
+          ${contactLinks(p.email, state.payout.contacts?.get(r.partner_id)?.phone, state.payout.contacts?.get(r.partner_id)?.telegram)}
         </div>
         <button type="button" class="btn btn-ghost" id="close-detail" aria-label="Close">✕</button>
       </div>
